@@ -998,3 +998,173 @@ function success() {
     addBolt(dial.x + Math.cos(a) * dial.R * .8, dial.y + Math.sin(a) * dial.R * .8, dial.x + Math.cos(a) * dial.R * 2, dial.y + Math.sin(a) * dial.R * 2, { life: .3, w: 2.4 });
   }, i * 120);
   setTimeout(() => {
+    sfx.clunk(); haptic('clunk');
+    burst(dial.x, dial.y, 60, { s0: 180, s1: 620, l0: .5, l1: 1.1 });
+    runWipe(() => {
+      lock.classList.add('is-hidden');
+      home.classList.remove('is-hidden');
+      restartHomeAnim();
+      hg.classList.remove('spin');
+      st.mode = 'unlocked';
+      resetCode();
+      emit('omnitrix:unlock', { code: CONFIG.CODE, at: Date.now() });
+    });
+  }, RM ? 200 : 1000);
+}
+
+function runWipe(onCovered) {
+  updateDial();
+  wipe.style.setProperty('--wx', dial.x + 'px'); wipe.style.setProperty('--wy', dial.y + 'px');
+  wipe.style.opacity = 1;
+  const R = Math.hypot(W, H) * 1.05;
+  const dur = RM ? 150 : 850;
+  const a = wipe.animate([
+    { clipPath: `circle(0px at ${dial.x}px ${dial.y}px)` },
+    { clipPath: `circle(${R}px at ${dial.x}px ${dial.y}px)` }
+  ], { duration: dur, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });
+  a.onfinish = () => {
+    onCovered();
+    const f = wipe.animate([{ opacity: 1 }, { opacity: 0 }], { duration: RM ? 150 : 650, easing: 'ease-out', fill: 'forwards' });
+    f.onfinish = () => { a.cancel(); f.cancel(); wipe.style.opacity = 0; };
+  };
+}
+
+/* ---- lock again ---- */
+function relock() {
+  emit('omnitrix:lock', { at: Date.now() });
+  ensureAudio(); sfx.clunk(); sfx.lock(); haptic('clunk');
+  const f = wipe.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, fill: 'forwards' });
+  wipe.style.setProperty('--wx', '50%'); wipe.style.setProperty('--wy', '50%');
+  wipe.style.clipPath = 'none';
+  wipe.style.opacity = 1;
+  f.onfinish = () => {
+    home.classList.add('is-hidden');
+    lock.classList.remove('is-hidden');
+    resetAll();
+    updateDial();
+    const g = wipe.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 500, fill: 'forwards' });
+    g.onfinish = () => { f.cancel(); g.cancel(); wipe.style.opacity = 0; wipe.style.clipPath = ''; };
+  };
+}
+function resetAll() {
+  resetCode(); setWrong(false);
+  st.mode = 'idle'; st.raw = 0; st.disp = 0; st.idx = 0;
+  render(); showDigit(0);
+  $('hg').classList.remove('spin');
+  setStatus('Twist the ring clockwise');
+}
+
+/* ============================================================
+   Input — touch (preventDefault so long drags never cancel) + mouse
+   ============================================================ */
+function inDial(x, y) {
+  updateDial();
+  return Math.hypot(x - dial.cx, y - dial.cy) <= dial.R * 1.02;
+}
+let touchId = null;
+stage.addEventListener('touchstart', e => {
+  const t = e.changedTouches[0];
+  if (!inDial(t.clientX, t.clientY)) return;
+  e.preventDefault();
+  if (touchId !== null) return;
+  if (gripStart(t.clientX, t.clientY)) touchId = t.identifier;
+}, { passive: false });
+stage.addEventListener('touchmove', e => {
+  if (touchId === null) return;
+  for (const t of e.changedTouches) if (t.identifier === touchId) { e.preventDefault(); gripMove(t.clientX, t.clientY); }
+}, { passive: false });
+const touchEnd = e => {
+  if (touchId === null) return;
+  for (const t of e.changedTouches) if (t.identifier === touchId) { e.preventDefault(); touchId = null; gripEnd(); }
+};
+stage.addEventListener('touchend', touchEnd, { passive: false });
+stage.addEventListener('touchcancel', touchEnd, { passive: false });
+// stop the webview from scrolling / minimising while on the lock screen
+lock.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+let mouseDown = false;
+stage.addEventListener('mousedown', e => {
+  if (!inDial(e.clientX, e.clientY)) return;
+  e.preventDefault();
+  mouseDown = gripStart(e.clientX, e.clientY);
+});
+window.addEventListener('mousemove', e => { if (mouseDown) gripMove(e.clientX, e.clientY); });
+window.addEventListener('mouseup', () => { if (mouseDown) { mouseDown = false; gripEnd(); } });
+document.addEventListener('pointerdown', ensureAudio, { passive: true });
+
+/* ============================================================
+   Clock, home screen
+   ============================================================ */
+function tick() {
+  const d = new Date();
+  const s = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const c = $('clock'); c.textContent = s; c.dataset.text = s;
+  $('hclock').textContent = s;
+  $('date').textContent = d.toLocaleDateString('en-US', { weekday: 'short', day: '2-digit', month: 'short' }).replace(/,/g, '').toUpperCase();
+}
+tick(); setInterval(tick, 1000);
+(function glitchLoop() {
+  setTimeout(() => {
+    if (!RM) {
+      const c = $('clock'); c.classList.add('glitch');
+      setTimeout(() => c.classList.remove('glitch'), 340);
+    }
+    glitchLoop();
+  }, 2500 + Math.random() * 5500);
+})();
+
+const ALIENS = [
+  ['🔥', 'Heatblast', 'Pyronite'], ['💪', 'Four Arms', 'Tetramand'], ['💎', 'Diamondhead', 'Petrosapien'],
+  ['⚡', 'XLR8', 'Kineceleran'], ['🧠', 'Grey Matter', 'Galvan'], ['🐺', 'Wildmutt', 'Vulpimancer']
+];
+(() => {
+  const g = $('aliens');
+  ALIENS.forEach(([ic, nm, ds], i) => {
+    const b = document.createElement('button');
+    b.className = 'alien' + (i === 0 ? ' sel' : '');
+    b.innerHTML = `<span class="ic">${ic}</span><span class="nm">${nm}</span><span class="ds">${ds}</span>`;
+    b.addEventListener('click', () => {
+      g.querySelectorAll('.alien').forEach(x => x.classList.remove('sel'));
+      b.classList.add('sel');
+      ensureAudio(); sfx.digit(1); haptic('tick');
+      toast('TRANSFORM: ' + nm.toUpperCase());
+    });
+    g.appendChild(b);
+  });
+})();
+let toastT;
+function toast(t) {
+  const el = $('toast'); el.textContent = t; el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 1500);
+}
+function restartHomeAnim() {
+  const h = $('homeInner'); h.classList.remove('enter'); void h.offsetWidth; h.classList.add('enter');
+  home.scrollTop = 0;
+  const u = TG && TG.initDataUnsafe && TG.initDataUnsafe.user;
+  $('greet').textContent = 'Welcome back, ' + (u && u.first_name ? u.first_name : 'Plumber');
+}
+$('relock').addEventListener('click', relock);
+
+/* ============================================================
+   Boot
+   ============================================================ */
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+if (TG && TG.onEvent) { try { TG.onEvent('viewportChanged', () => setTimeout(resize, 50)); } catch (e) {} }
+setWrong(false);
+render(); showDigit(0);
+resize();
+setTimeout(resize, 300);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(resize);
+requestAnimationFrame(frame);
+
+window.Omnitrix = {
+  config: CONFIG,
+  lock: relock,
+  isLocked: () => !lock.classList.contains('is-hidden')
+};
+emit('omnitrix:lock', { initial: true, at: Date.now() });
+})();
+</script>
+</body>
+</html>
